@@ -50,6 +50,34 @@ The workflow runs four bounded attempts per Japanese day:
 
 Manual runs use `attempt=manual` and can choose `source=all|ohaasa|gogo` and `force=true|false`.
 
+### Vercel morning cron (requires release approval)
+
+The pending `vercel.json` configuration adds GET requests at 05:00, 06:00, 07:00, and 08:00 JST/KST.
+These map to `primary`, `retry_1`, `retry_2`, and `final`.
+The GitHub schedules remain unchanged as fallback attempts. The function region remains Tokyo (`hnd1`).
+
+Before an approved production deployment:
+
+1. Configure a separate, long random `CRON_SECRET` privately in the Vercel production environment.
+2. Keep `INGEST_SECRET` unchanged. Never copy it into `CRON_SECRET` or share either value in reports.
+3. Confirm `DATABASE_URL` and `SOURCE_USER_AGENT` remain configured.
+4. Obtain the required security review and release approval.
+
+Vercel sends `Authorization: Bearer <CRON_SECRET>` and the `x-vercel-cron-schedule` header.
+The endpoint rejects missing secrets with 401 and unknown schedules with 400, before database initialization.
+Cron requests always select both sources for the current Japanese date with `force=false`.
+They cannot request backfills, override dates, or force replacements. HEAD requests return 405 without ingestion.
+The final cron returns 424 when an expected source remains unresolved, matching the existing POST behavior.
+
+Each cron expression runs once daily. Vercel Hobby supports daily schedules but can invoke them up to 59 minutes late.
+These attempts do not guarantee updates by 06:00 or 07:00. Source publication times also remain unverified.
+Cron fetches sources directly from Tokyo, without a GitHub prefetch.
+Existing service idempotency skips completed editions, but the schedulers do not share a global execution lock.
+Check run records after deployment. Do not infer live success from local tests.
+
+References: [Vercel cron setup](https://vercel.com/docs/cron-jobs/manage-cron-jobs),
+[limits and timing](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+
 ## Manual ingestion and force recovery
 
 Use GitHub Actions `workflow_dispatch` first. Choose:

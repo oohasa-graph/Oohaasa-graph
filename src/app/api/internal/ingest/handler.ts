@@ -116,6 +116,42 @@ export function createPostHandler(dependencies: HandlerDependencies) {
   };
 }
 
+export const CRON_ATTEMPTS = {
+  "0 20 * * *": "primary",
+  "0 21 * * *": "retry_1",
+  "0 22 * * *": "retry_2",
+  "0 23 * * *": "final",
+} as const;
+
+export function createCronHandler(dependencies: HandlerDependencies) {
+  const post = createPostHandler(dependencies);
+  return async function get(request: Request): Promise<Response> {
+    if (!isAuthorized(request, dependencies.secret)) {
+      return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    }
+    const schedule = request.headers.get("x-vercel-cron-schedule") ?? "";
+    if (!Object.hasOwn(CRON_ATTEMPTS, schedule)) {
+      return NextResponse.json({ error: "invalid_schedule" }, { status: 400 });
+    }
+    // Reuse POST validation and final-attempt semantics without an HTTP round trip.
+    return post(new Request(request.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${dependencies.secret}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        attempt: CRON_ATTEMPTS[schedule as keyof typeof CRON_ATTEMPTS],
+        source: "all",
+        force: false,
+      }),
+    }));
+  };
+}
+
+export const GET = (request: Request) => createCronHandler({
+  ingest: (input) => createProductionIngest(createSourceClients(getIngestionEnv().SOURCE_USER_AGENT))(input),
+  now: () => new Date(),
+  secret: process.env.CRON_SECRET ?? "",
+})(request);
+
 function createProductionIngest(clients: SourceClients): HandlerIngest {
   const repository = createFortuneRepository(getDb());
   return (input) =>
